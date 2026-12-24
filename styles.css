@@ -280,3 +280,16 @@ a.avatar { text-decoration: none; color: var(--charcoal); overflow: hidden; }
 .wifi-card { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
 .wifi-qr { width: 168px; height: 168px; flex: none; border: 1px solid var(--line); border-radius: 12px; }
 .wifi-pw { font-size: 15px; background: var(--sand-wash); padding: 4px 10px; border-radius: 6px; letter-spacing: .04em; }
+
+/* ---------- extras + checklists */
+.extras { display: grid; gap: 8px; }
+.extra { display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fff; }
+.extra.on { border-color: var(--terra); background: var(--terra-wash, #FBEDE6); }
+.stepper { display: flex; align-items: center; gap: 10px; flex: none; }
+.stepper button { width: 34px; height: 34px; border-radius: 17px; border: 1px solid var(--line); background: #fff; font-size: 18px; line-height: 1; cursor: pointer; color: var(--charcoal); }
+.stepper button:disabled { opacity: .35; cursor: default; }
+.stepper span { min-width: 16px; text-align: center; font-weight: 600; }
+.checklist { display: grid; gap: 6px; }
+.check { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; background: #fff; }
+.check input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--olive, #6D7F60); flex: none; }
+.check.on span { color: var(--muted); text-decoration: line-through; }

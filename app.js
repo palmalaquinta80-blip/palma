@@ -386,7 +386,8 @@
       h('div', { class: 'facts' },
         h('div', null, h('span', { class: 'label' }, 'Dates'), range(b)),
         h('div', null, h('span', { class: 'label' }, 'Where'), roomsLabel(b.rooms)),
-        h('div', null, h('span', { class: 'label' }, 'Guests'), String(b.guests) + (b.who ? ' · ' + b.who : ''))),
+        h('div', null, h('span', { class: 'label' }, 'Guests'), String(b.guests) + (b.who ? ' · ' + b.who : '')),
+        extrasLabel(b.extras) ? h('div', null, h('span', { class: 'label' }, 'Extras'), extrasLabel(b.extras)) : null),
       b.note ? h('div', { class: 'quote' }, '"' + b.note + '"') : null,
       b.adminNote ? h('div', { class: 'ok' }, 'Greg and Lori: ' + b.adminNote) : null,
       h('div', { class: 'btn-row' },
@@ -683,14 +684,92 @@
   }
 
   // ------------------------------------------------------------ request form
+  // ------------------------------------------------------------ extras (air mattress, crib, ...)
+  function extrasList() { return (S.data.extras || []).filter(function (x) { return x.active !== false; }); }
+  function extrasLabel(obj) {
+    return Object.keys(obj || {}).filter(function (id) { return obj[id] > 0; }).map(function (id) {
+      var item = extrasList().filter(function (x) { return x.id === id; })[0];
+      return (item ? item.name : id) + (obj[id] > 1 ? ' ×' + obj[id] : '');
+    }).join(', ');
+  }
+  // How many of an item approved stays already have on any night of this stay
+  function extrasTaken(id, start, end, selfId) {
+    if (!start || !end) return 0;
+    return S.data.bookings.reduce(function (n, o) {
+      return n + (o.id !== selfId && o.status === 'approved' && o.start < end && start < o.end ? ((o.extras || {})[id] || 0) : 0);
+    }, 0);
+  }
+  function extrasPicker(st, selfId) {
+    st.extras = st.extras || {};
+    var box = h('div', { class: 'field' });
+    function draw() {
+      box.replaceChildren(h('span', null, 'Extras'));
+      var list = h('div', { class: 'extras' });
+      extrasList().forEach(function (item) {
+        var left = Math.max(0, item.qty - extrasTaken(item.id, st.start, st.end, selfId));
+        var n = Math.min(st.extras[item.id] || 0, left);
+        if (n) st.extras[item.id] = n; else delete st.extras[item.id];
+        function set(v) { v = Math.max(0, Math.min(left, v)); if (v) st.extras[item.id] = v; else delete st.extras[item.id]; draw(); }
+        add(list, h('div', { class: 'extra' + (n ? ' on' : '') },
+          h('div', null, h('b', null, item.name),
+            h('div', { class: 'small muted' }, [item.note, left === 0 ? 'All spoken for on these dates' : st.start && left < item.qty ? left + ' of ' + item.qty + ' left for these dates' : item.qty > 1 ? item.qty + ' at the house' : ''].filter(Boolean).join(' · '))),
+          h('div', { class: 'stepper' },
+            h('button', { type: 'button', 'aria-label': 'Fewer ' + item.name, disabled: n === 0, onClick: function () { set(n - 1); } }, '−'),
+            h('span', { 'aria-live': 'polite' }, String(n)),
+            h('button', { type: 'button', 'aria-label': 'More ' + item.name, disabled: n >= left, onClick: function () { set(n + 1); } }, '+'))));
+      });
+      add(box, list);
+    }
+    draw();
+    box.redraw = draw;
+    return extrasList().length ? box : h('div', { class: 'hidden' });
+  }
+
+  // ------------------------------------------------------------ checklists (opening and closing the house)
+  function checklistDialog(list) {
+    var key = 'palma_check_' + list.name;
+    var done = [];
+    try { done = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) { done = []; }
+    function save() { try { localStorage.setItem(key, JSON.stringify(done)); } catch (e) {} }
+    var body = h('div', { class: 'stack' });
+    function draw() {
+      var count = list.steps.filter(function (st) { return done.indexOf(st) >= 0; }).length;
+      body.replaceChildren(
+        h('div', null, h('div', { class: 'label' }, 'Checklist'), h('h2', { style: 'margin:4px 0 0' }, list.name),
+          h('div', { class: 'small muted' }, count + ' of ' + list.steps.length + ' done')),
+        h('div', { class: 'checklist' }, list.steps.map(function (step) {
+          var on = done.indexOf(step) >= 0;
+          return h('label', { class: 'check' + (on ? ' on' : '') },
+            h('input', { type: 'checkbox', checked: on, onChange: function () {
+              if (on) done = done.filter(function (x) { return x !== step; }); else done.push(step);
+              save(); draw();
+            } }), h('span', null, step));
+        })),
+        h('div', { class: 'btn-row' },
+          h('button', { type: 'button', class: 'btn small', onClick: function () { done = []; save(); draw(); } }, 'Start over'),
+          h('button', { type: 'button', class: 'btn small dark', onClick: closeDialog }, count === list.steps.length ? 'All done' : 'Close')),
+        h('div', { class: 'small muted' }, 'Ticks are saved on this phone or computer. Greg and Lori edit the steps on the Checklists tab of the Sheet.'));
+    }
+    draw();
+    openDialog(body);
+  }
+  function checklistButtons(small) {
+    var lists = S.data.checklists || [];
+    if (!lists.length) return null;
+    return h('div', { class: 'btn-row' }, lists.map(function (l) {
+      return h('button', { type: 'button', class: 'btn ' + (small ? 'small' : ''), onClick: function () { checklistDialog(l); } }, l.name);
+    }));
+  }
+
   function requestView() {
     var d = S.draft || {};
     var st = { start: d.start || '', end: d.end || '', rooms: (d.rooms || []).slice(), owner: isAdmin() };
     S.draft = null;
     var s = S.data.settings;
     var err = h('div', { role: 'alert' });
-    var dates = dateRangeField(st, function () { picker.redraw(); });
+    var dates = dateRangeField(st, function () { picker.redraw(); extrasEl.redraw && extrasEl.redraw(); });
     var picker = roomPicker(st, null, function () {});
+    var extrasEl = extrasPicker(st, null);
     var who = h('input', { type: 'text', maxlength: '200', placeholder: 'Everyone coming', value: me().role === 'admin' ? '' : me().name });
     var guests = h('input', { type: 'number', min: '1', max: '30', value: '2' });
     var note = h('textarea', { maxlength: '1000', placeholder: 'Anything Greg and Lori should know' });
@@ -708,7 +787,7 @@
     var form = h('form', { class: 'stack form', novalidate: true, onSubmit: function (e) {
       e.preventDefault(); err.replaceChildren();
       submit.disabled = true;
-      act('createRequest', { start: st.start, end: st.end, rooms: st.rooms, who: who.value, guests: guests.value, note: note.value,
+      act('createRequest', { start: st.start, end: st.end, rooms: st.rooms, who: who.value, guests: guests.value, note: note.value, extras: st.extras,
                              forEmail: forSel ? forSel.value : '', friendName: friendIn.value },
           isAdmin() ? 'Booked and added to the Palma calendar.' : 'Sent. Greg and Lori will get an email.', true)
         .then(function () { location.hash = isAdmin() ? '#/calendar' : '#/trips'; })
@@ -722,6 +801,7 @@
       h('div', { class: 'grid2' },
         h('label', { class: 'field' }, h('span', null, 'Who\'s coming'), who),
         h('label', { class: 'field' }, h('span', null, 'Number of guests'), guests)),
+      extrasEl,
       h('label', { class: 'field' }, h('span', null, isAdmin() ? 'Note' : 'Note for Greg and Lori'), note),
       s.houseRules && !isAdmin() ? h('div', { class: 'card sand small' }, h('div', { class: 'label', style: 'margin-bottom:4px' }, 'House rules'), s.houseRules) : null,
       err,
@@ -744,6 +824,8 @@
           h('b', { style: 'font-size:15px' }, roomsLabel(b.rooms)),
           h('span', { class: 'chip ' + b.status }, b.status === 'approved' ? 'Booked' : b.status)),
         h('div', null, range(b), h('span', { class: 'muted' }, ' · ' + b.guests + (b.guests === 1 ? ' guest' : ' guests'))),
+        extrasLabel(b.extras) ? h('div', { class: 'small' }, h('span', { class: 'muted' }, 'Extras: '), extrasLabel(b.extras)) : null,
+        b.status === 'approved' && b.start <= plus(today(), 3) ? checklistButtons(true) : null,
         b.modified ? h('div', { class: 'ok' }, 'Greg and Lori adjusted this stay.') : null,
         b.adminNote ? h('div', { class: 'quote' }, 'Greg and Lori: "' + b.adminNote + '"') : null,
         actions ? h('div', { class: 'btn-row' }, h('button', { class: 'btn small', type: 'button', onClick: function () { cancelStay(b); } },
@@ -880,13 +962,13 @@
     function card(b) {
       var editing = focusId === b.id;
       var clashBooked = conflicts(b, ['approved']), clashAsked = conflicts(b, ['pending']);
-      var st = { start: b.start, end: b.end, rooms: b.rooms.slice(), owner: !!b.owner };
+      var st = { start: b.start, end: b.end, rooms: b.rooms.slice(), owner: !!b.owner, extras: JSON.parse(JSON.stringify(b.extras || {})) };
       var noteIn = h('textarea', { maxlength: '1000', placeholder: 'Optional. Goes in the email to ' + b.name + '.' }, b.adminNote || '');
       var errBox = h('div', { role: 'alert' });
 
       function send(decision) {
         var payload = { id: b.id, decision: decision, adminNote: noteIn.value };
-        if (editing) { payload.start = st.start; payload.end = st.end; payload.rooms = st.rooms; payload.guests = guestsIn.value; }
+        if (editing) { payload.start = st.start; payload.end = st.end; payload.rooms = st.rooms; payload.guests = guestsIn.value; payload.extras = st.extras; }
         var msg = { approve: 'Approved. ' + b.name + ' gets an email and it is on the Palma calendar.', decline: 'Declined. ' + b.name + ' gets an email.', save: 'Changes saved.' }[decision];
         act('decide', payload, msg, true).then(function () { if (location.hash !== '#/requests') location.hash = '#/requests'; })
           .catch(function (e) { errBox.replaceChildren(h('div', { class: 'warn' }, (e && e.message) || 'Could not save.')); });
@@ -894,10 +976,11 @@
 
       var guestsIn = h('input', { type: 'number', min: '1', max: '30', value: String(b.guests) });
       var editBlock = editing ? h('div', { class: 'stack', style: 'border-top:1px solid var(--line);padding-top:14px' },
-        h('div', { class: 'field' }, h('span', null, 'Dates'), dateRangeField(st, function () { picker.redraw(); }, b.id)),
+        h('div', { class: 'field' }, h('span', null, 'Dates'), dateRangeField(st, function () { picker.redraw(); exEl.redraw && exEl.redraw(); }, b.id)),
         (picker = roomPicker(st, b.id, function () {})),
-        h('label', { class: 'field', style: 'max-width:160px' }, h('span', null, 'Guests'), guestsIn)) : null;
-      var picker;
+        h('label', { class: 'field', style: 'max-width:160px' }, h('span', null, 'Guests'), guestsIn),
+        (exEl = extrasPicker(st, b.id))) : null;
+      var picker, exEl;
 
       return h('div', { class: 'card stack', id: 'req-' + b.id, style: 'gap:10px' },
         h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline;gap:12px' },
@@ -905,7 +988,8 @@
         h('div', { class: 'facts' },
           h('div', null, h('span', { class: 'label' }, 'Dates'), range(b)),
           h('div', null, h('span', { class: 'label' }, 'Where'), roomsLabel(b.rooms)),
-          h('div', null, h('span', { class: 'label' }, 'Guests'), b.guests + (b.who ? ' · ' + b.who : ''))),
+          h('div', null, h('span', { class: 'label' }, 'Guests'), b.guests + (b.who ? ' · ' + b.who : '')),
+          extrasLabel(b.extras) ? h('div', null, h('span', { class: 'label' }, 'Extras'), extrasLabel(b.extras)) : null),
         b.note ? h('div', { class: 'quote' }, '"' + b.note + '"') : null,
         hasCleaning(b) ? h('div', { class: 'small muted' }, 'Holds ' + pretty(b.end) + ' for cleaning.') : null,
         clashBooked.length ? h('div', { class: 'warn' }, 'Clashes with ' + clashBooked.map(function (o) { return blockNote(b, o).replace(/^Booked: /, ''); }).join(', ') + '. Change dates or rooms before approving.')
@@ -940,6 +1024,25 @@
             h('span', { class: 'switch' }, sw, h('span', { class: 'slider', 'aria-hidden': 'true' }))));
       }));
 
+    var allExtras = S.data.extras || [];
+    var extrasCard = h('div', { class: 'card sand stack', style: 'gap:6px' },
+      h('div', { class: 'label' }, 'Extras people can ask for'),
+      h('div', { class: 'small muted' }, 'Turn an item off to take it off the request page. Add new items, or change how many the house has, on the Extras tab of the Palma Stays Sheet.'),
+      allExtras.length ? allExtras.map(function (x) {
+        var on = x.active !== false;
+        var sw = h('input', { type: 'checkbox', role: 'switch', checked: on, 'aria-label': x.name + ' offered',
+          onChange: function () {
+            sw.disabled = true;
+            act('setExtraActive', { id: x.id, active: sw.checked }, x.name + (sw.checked ? ' is on the request page.' : ' is off the request page.'))
+              .catch(function () { sw.checked = on; sw.disabled = false; });
+          } });
+        return h('label', { class: 'list-item', style: 'cursor:pointer' },
+          h('span', null, h('b', null, x.name), h('span', { class: 'small muted' }, '  ' + x.qty + ' at the house')),
+          h('span', { style: 'display:flex;align-items:center;gap:10px' },
+            h('span', { class: 'room-status', style: 'color:' + (on ? 'var(--blue-ink)' : 'var(--muted)') }, on ? 'Offered' : 'Off'),
+            h('span', { class: 'switch' }, sw, h('span', { class: 'slider', 'aria-hidden': 'true' }))));
+      }) : h('div', { class: 'small' }, 'No items yet. Add rows on the Extras tab of the Sheet.'));
+
     // Visual view: pending requests stand out on the timeline, booked stays fade back. Tap a request to jump to it.
     if (!S.reqStart) S.reqStart = weekStart(pending.length && pending[0].start > today() ? pending[0].start : today());
     var focusB = focusId && S.data.bookings.filter(function (x) { return x.id === focusId; })[0];
@@ -967,7 +1070,8 @@
         pending.length ? pending.map(card) : h('div', { class: 'card muted' }, 'No requests waiting.'),
         h('div', { class: 'label', style: 'margin-top:16px' }, 'Upcoming booked stays'),
         booked.length ? booked.map(card) : h('div', { class: 'card muted' }, 'Nothing booked yet.'),
-        h('div', { style: 'margin-top:16px' }, roomsCard))));
+        h('div', { style: 'margin-top:16px' }, roomsCard),
+        h('div', { style: 'margin-top:16px' }, extrasCard))));
     if (focusId) { var el = document.getElementById('req-' + focusId); if (el) { el.classList.add('focus'); el.scrollIntoView({ block: 'start' }); } }
   }
 
@@ -987,6 +1091,10 @@
     }
     shell('info', h('div', null,
       h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'label' }, 'Palma · La Quinta'), h('h1', null, 'House info'))),
+      (S.data.checklists || []).length ? h('section', { class: 'card sand', style: 'margin-bottom:16px' },
+        h('div', { class: 'label', style: 'margin-bottom:6px' }, 'Checklists'),
+        h('p', { class: 'small muted', style: 'margin:0 0 10px' }, 'Tick through these when you open or close up the house.'),
+        checklistButtons(false)) : null,
       h('div', { class: 'info-grid' }, sections.map(function (sec) {
         return h('section', { class: 'card' }, h('div', { class: 'label', style: 'margin-bottom:6px' }, sec.name),
           sec.items.map(function (i) {

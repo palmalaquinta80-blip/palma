@@ -38,7 +38,7 @@
 
   // ------------------------------------------------------------ demo backend
   var demo = null;
-  var DEMO_KEY = 'palma_demo_v8';
+  var DEMO_KEY = 'palma_demo_v10';
 
   function iso(d) {
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -58,7 +58,7 @@
     ];
     function bk(id, email, name, s, e, rooms, status, guests, who, note) {
       return { id: id, email: email, name: name, start: plus(t, s), end: plus(t, e), rooms: rooms, status: status,
-               guests: guests, who: who || '', note: note || '', adminNote: '', modified: false, createdAt: new Date().toISOString() };
+               guests: guests, who: who || '', note: note || '', adminNote: '', modified: false, createdAt: new Date().toISOString(), extras: {} };
     }
     return {
       user: null,
@@ -73,7 +73,7 @@
       bookings: [
         bk('D1', 'parents@example.com', 'Greg and Lori', -2, 6, ['primary'], 'approved', 2),
         bk('D2', 'dulce@example.com', 'Dulce and Jordan', 2, 5, ['gs3'], 'approved', 2),
-        bk('D3', 'maren@example.com', 'Maren', 6, 8, ['casA'], 'approved', 2, 'Maren, Max'),
+        Object.assign(bk('D3', 'maren@example.com', 'Maren', 6, 8, ['casA'], 'approved', 2, 'Maren, Max'), { extras: { airbed: 1 } }),
         bk('D4', 'hayden@example.com', 'Hayden', 5, 8, ['gs2'], 'pending', 2, 'Hayden and a friend', 'Golf with Dad Saturday if he is in.'),
         bk('D5', 'callie@example.com', 'Callie', 6, 9, ['WHOLE'], 'pending', 6, 'Callie, Clay and friends', 'Hoping for the whole place.'),
         bk('D6', 'maile@example.com', 'Maile', 12, 16, ['gs2'], 'approved', 2, 'Maile, Max'),
@@ -84,7 +84,16 @@
       ],
       info: [{"section": "Emergency", "title": "Emergency", "detail": "Call 911 first for anything serious.", "phone": "911", "link": ""}, {"section": "Check in and out", "title": "Check in", "detail": "From 4:00 PM.", "phone": "", "link": ""}, {"section": "Check in and out", "title": "Check out", "detail": "By 11:00 AM. Strip the beds and start the towels.", "phone": "", "link": ""}, {"section": "Front gate", "title": "Getting through the gate", "detail": "Sample text. The real house info loads from the Sheet once Palma is live.", "phone": "", "link": ""}],
       settings: { maxNights: 14, minNoticeDays: 0, checkIn: '4:00 PM', checkOut: '11:00 AM',
-                  houseRules: 'Strip the beds and start the towels before you go. Leave a note in the guest book.', cleaningDays: 1 }
+                  houseRules: 'Strip the beds and start the towels before you go. Leave a note in the guest book.', cleaningDays: 1 },
+      extras: [
+        { id: 'airbed', name: 'Air mattress', qty: 1, note: 'Queen size', active: true },
+        { id: 'crib', name: 'Crib or pack and play', qty: 1, note: '', active: true },
+        { id: 'highchair', name: 'High chair', qty: 1, note: '', active: true }
+      ],
+      checklists: [
+        { name: 'Opening the house', steps: ['Turn off the alarm', 'Set the AC or heat to a comfortable temperature', 'Open the blinds and turn on the water heater if it was off', 'Check the fridge and pantry, make a grocery run', 'Turn on the pool or spa heat if you want it', 'Walk the house and tell Greg and Lori about anything broken or leaking'] },
+        { name: 'Closing the house', steps: ['Strip the beds and start the sheets and towels', 'Run the dishwasher and put away dishes', 'Empty the fridge of anything that will spoil', 'Take out the trash and recycling, bins out of sight unless it is pickup day', 'Set the AC to away (about 85 in summer) or turn the heat down', 'Turn off lights, fans, the pool or spa heat and the water heater if asked', 'Close and lock every window, door and the garage', 'Set the alarm on the way out'] }
+      ]
     };
   }
   function applyPrivate(db) {
@@ -108,6 +117,26 @@
     return a.rooms.some(function (r) { return b.rooms.indexOf(r) >= 0; });
   }
   function err(code, message) { return { code: code, message: message }; }
+  function demoExtras(db, req) {
+    var out = {};
+    Object.keys(req || {}).forEach(function (id) {
+      var n = parseInt(req[id], 10) || 0; if (n <= 0) return;
+      var item = db.extras.filter(function (x) { return x.id === id && x.active !== false; })[0];
+      if (!item) throw err('invalid', 'One of the extras is no longer offered.');
+      if (n > item.qty) throw err('invalid', 'The house only has ' + item.qty + ' ' + item.name.toLowerCase() + '.');
+      out[id] = n;
+    });
+    return out;
+  }
+  function demoShort(db, rec) {
+    return Object.keys(rec.extras || {}).filter(function (id) {
+      var item = db.extras.filter(function (x) { return x.id === id; })[0]; if (!item) return false;
+      var taken = db.bookings.reduce(function (n, o) {
+        return n + (o.id !== rec.id && o.status === 'approved' && o.start < rec.end && rec.start < o.end ? ((o.extras || {})[id] || 0) : 0);
+      }, 0);
+      return taken + rec.extras[id] > item.qty;
+    }).map(function (id) { return db.extras.filter(function (x) { return x.id === id; })[0].name; }).join(', ');
+  }
   function footprint(db, b) {
     var out = [b], n = db.settings.cleaningDays == null ? 1 : db.settings.cleaningDays;
     var admin = db.users.some(function (x) { return x.email === b.email && x.role === 'admin'; });
@@ -148,6 +177,7 @@
             out = {
               me: { email: u.email, name: u.name, role: u.role, notify: u.notify, phone: u.phone, home: u.home || '', photo: u.photo || '', member: u.member || '' },
               rooms: db.rooms, info: db.info, settings: db.settings, textsEnabled: false, today: iso(new Date()),
+              extras: (db.extras || []).filter(function (x) { return isAdmin || x.active !== false; }), checklists: db.checklists || [],
               wifi: { name: 'Palma Sample', password: 'SampleOnly' },
               family: db.users.filter(function (x) { return x.role !== 'admin'; }).map(function (x) { return { name: x.name, home: x.home || '', phone: x.phone || '', photo: x.photo || '' }; }),
               members: isAdmin ? db.users.map(function (x) { return { email: x.email, name: x.name }; }) : [],
@@ -171,7 +201,10 @@
             if (hit.length) throw err('conflict', 'Not open: ' + hit.map(function (b) { return clashes(draft, b) ? b.name : 'the cleaning day around ' + b.name + '\'s stay'; }).join(', ') + '. Pick other dates or rooms.');
             var rec = { id: 'D' + Date.now(), email: owner.email, name: owner.name, start: stay.start, end: stay.end, rooms: stay.rooms,
                         guests: Math.max(1, parseInt(d.guests, 10) || 1), who: d.who || '', note: d.note || '',
-                        status: isAdmin ? 'approved' : 'pending', adminNote: '', modified: false, createdAt: new Date().toISOString() };
+                        status: isAdmin ? 'approved' : 'pending', adminNote: '', modified: false, createdAt: new Date().toISOString(),
+                        extras: demoExtras(db, d.extras) };
+            var shortX = demoShort(db, rec);
+            if (shortX) throw err('conflict', 'Already spoken for on those dates: ' + shortX + '.');
             db.bookings.push(rec); out = { id: rec.id, status: rec.status };
           } else if (action === 'cancel') {
             var c = db.bookings.filter(function (b) { return b.id === d.id; })[0];
@@ -188,14 +221,22 @@
               r.start = st.start; r.end = st.end; r.rooms = st.rooms;
             }
             if (d.guests) r.guests = Math.max(1, parseInt(d.guests, 10) || 1);
+            if (d.extras != null) { var nx = demoExtras(db, d.extras); if (JSON.stringify(nx) !== JSON.stringify(r.extras || {})) { r.extras = nx; r.modified = true; } }
             if (before !== r.start + r.end + r.rooms.join()) r.modified = true;
             if (d.adminNote != null) r.adminNote = d.adminNote;
             var ns = d.decision === 'approve' ? 'approved' : d.decision === 'decline' ? 'declined' : r.status;
             if (ns === 'approved') {
               var hit2 = db.bookings.filter(function (b) { return b.id !== r.id && b.status === 'approved' && blocks(db, r, b); });
               if (hit2.length) throw err('conflict', 'Clashes with ' + hit2.map(function (b) { return b.name; }).join(', ') + '. Change the dates or rooms first.');
+              var short2 = demoShort(db, r);
+              if (short2) throw err('conflict', 'Extras already promised to another stay: ' + short2 + '. Lower them first.');
             }
             r.status = ns; out = { id: r.id, status: r.status };
+          } else if (action === 'setExtraActive') {
+            if (!isAdmin) throw err('forbidden', 'Only Greg and Lori can do that.');
+            var xi = db.extras.filter(function (x) { return x.id === d.id; })[0];
+            if (!xi) throw err('not_found', 'That item is not on the Extras tab.');
+            xi.active = d.active === true; out = { id: xi.id, active: xi.active };
           } else if (action === 'setRoomActive') {
             if (!isAdmin) throw err('forbidden', 'Only Greg and Lori can do that.');
             var rm = db.rooms.filter(function (x) { return x.id === d.id; })[0];
